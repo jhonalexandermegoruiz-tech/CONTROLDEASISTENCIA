@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   collection, getDocs, query, where, doc, addDoc, updateDoc, deleteDoc,
-  setDoc, getDoc, onSnapshot, writeBatch,
+  setDoc, onSnapshot, writeBatch,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import type { Student, AttendanceRecord, DisciplineRecord, PeriodGrade, PeriodClosure, SchoolSettings } from '@/types';
@@ -16,9 +16,27 @@ export function useStudents(includeInactive = false): {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const q = includeInactive
+      ? query(collection(db, 'students'))
+      : query(collection(db, 'students'), where('status', '==', 'active'));
+    const unsub = onSnapshot(q, (snap) => {
+      const list: Student[] = [];
+      snap.forEach((d) => { list.push({ id: d.id, ...(d.data() as Omit<Student, 'id'>) }); });
+      list.sort((a, b) => (a.full_name ?? '').localeCompare(b.full_name ?? ''));
+      setStudents(list);
+      setLoading(false);
+      setError(null);
+    }, (err) => {
+      setError(err instanceof Error ? err.message : 'Error al cargar alumnos');
+      setStudents([]);
+      setLoading(false);
+    });
+    return () => unsub();
+  }, [includeInactive]);
+
   const refresh = useCallback(async () => {
     setLoading(true);
-    setError(null);
     try {
       const q = includeInactive
         ? query(collection(db, 'students'))
@@ -30,13 +48,10 @@ export function useStudents(includeInactive = false): {
       setStudents(list);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error al cargar alumnos');
-      setStudents([]);
     } finally {
       setLoading(false);
     }
   }, [includeInactive]);
-
-  useEffect(() => { void refresh(); }, [refresh]);
 
   return { students, loading, error, refresh };
 }
@@ -64,6 +79,8 @@ export function useAttendanceByDate(date: string, studentIds: string[]): {
   const [records, setRecords] = useState<Record<string, AttendanceRecord>>({});
   const [loading, setLoading] = useState(true);
 
+  const studentIdsKey = studentIds.join(',');
+
   useEffect(() => {
     if (!date || studentIds.length === 0) {
       setRecords({});
@@ -72,7 +89,7 @@ export function useAttendanceByDate(date: string, studentIds: string[]): {
     }
     setLoading(true);
     const q = query(collection(db, 'attendance_records'), where('date', '==', date));
-    getDocs(q).then((snap) => {
+    const unsub = onSnapshot(q, (snap) => {
       const map: Record<string, AttendanceRecord> = {};
       snap.forEach((d) => {
         const data = d.data() as Omit<AttendanceRecord, 'id'>;
@@ -82,8 +99,10 @@ export function useAttendanceByDate(date: string, studentIds: string[]): {
       });
       setRecords(map);
       setLoading(false);
-    }).catch(() => { setRecords({}); setLoading(false); });
-  }, [date, studentIds]);
+    }, () => { setRecords({}); setLoading(false); });
+    return () => unsub();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [date, studentIdsKey]);
 
   const upsert = useCallback(async (studentId: string, status: AttendanceRecord['status'], justificationReason?: string | null) => {
     const existing = records[studentId];
@@ -211,6 +230,7 @@ export function useAllDiscipline(studentIds: string[]): {
 } {
   const [byStudent, setByStudent] = useState<Record<string, DisciplineRecord[]>>({});
   const [loading, setLoading] = useState(true);
+  const studentIdsKey = studentIds.join(',');
 
   useEffect(() => {
     if (studentIds.length === 0) {
@@ -219,7 +239,7 @@ export function useAllDiscipline(studentIds: string[]): {
       return;
     }
     setLoading(true);
-    getDocs(collection(db, 'discipline_records')).then((snap) => {
+    const unsub = onSnapshot(collection(db, 'discipline_records'), (snap) => {
       const map: Record<string, DisciplineRecord[]> = {};
       snap.forEach((d) => {
         const data = d.data() as Omit<DisciplineRecord, 'id'>;
@@ -230,8 +250,10 @@ export function useAllDiscipline(studentIds: string[]): {
       });
       setByStudent(map);
       setLoading(false);
-    }).catch(() => { setByStudent({}); setLoading(false); });
-  }, [studentIds]);
+    }, () => { setByStudent({}); setLoading(false); });
+    return () => unsub();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studentIdsKey]);
 
   return { byStudent, loading };
 }
@@ -256,6 +278,8 @@ export function useDisciplineByPeriod(
   const [allByStudent, setAllByStudent] = useState<Record<string, DisciplineRecord[]>>({});
   const [loading, setLoading] = useState(true);
 
+  const studentIdsKey = studentIds.join(',');
+
   useEffect(() => {
     if (studentIds.length === 0) {
       setAllByStudent({});
@@ -267,7 +291,7 @@ export function useDisciplineByPeriod(
       collection(db, 'discipline_records'),
       where('date', '>=', periodStart),
     );
-    getDocs(q).then((snap) => {
+    const unsub = onSnapshot(q, (snap) => {
       const map: Record<string, DisciplineRecord[]> = {};
       snap.forEach((d) => {
         const data = d.data() as Omit<DisciplineRecord, 'id'>;
@@ -278,8 +302,10 @@ export function useDisciplineByPeriod(
       });
       setAllByStudent(map);
       setLoading(false);
-    }).catch(() => { setAllByStudent({}); setLoading(false); });
-  }, [studentIds, periodStart]);
+    }, () => { setAllByStudent({}); setLoading(false); });
+    return () => unsub();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studentIdsKey, periodStart]);
 
   const addRecord = useCallback(async (studentId: string, record: Omit<DisciplineRecord, 'id' | 'student_id' | 'created_at'>) => {
     const tempId = `tmp_${Date.now()}_${Math.random().toString(36).slice(2)}`;
@@ -341,6 +367,7 @@ export function useAllAttendance(studentIds: string[]): {
 } {
   const [byStudent, setByStudent] = useState<Record<string, AttendanceRecord[]>>({});
   const [loading, setLoading] = useState(true);
+  const studentIdsKey = studentIds.join(',');
 
   useEffect(() => {
     if (studentIds.length === 0) {
@@ -349,7 +376,7 @@ export function useAllAttendance(studentIds: string[]): {
       return;
     }
     setLoading(true);
-    getDocs(collection(db, 'attendance_records')).then((snap) => {
+    const unsub = onSnapshot(collection(db, 'attendance_records'), (snap) => {
       const map: Record<string, AttendanceRecord[]> = {};
       snap.forEach((d) => {
         const data = d.data() as Omit<AttendanceRecord, 'id'>;
@@ -360,8 +387,10 @@ export function useAllAttendance(studentIds: string[]): {
       });
       setByStudent(map);
       setLoading(false);
-    }).catch(() => { setByStudent({}); setLoading(false); });
-  }, [studentIds]);
+    }, () => { setByStudent({}); setLoading(false); });
+    return () => unsub();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studentIdsKey]);
 
   return { byStudent, loading };
 }
@@ -372,6 +401,7 @@ export function usePeriodGrades(studentIds: string[], schoolYear: string): {
 } {
   const [byStudent, setByStudent] = useState<Record<string, PeriodGrade[]>>({});
   const [loading, setLoading] = useState(true);
+  const studentIdsKey = studentIds.join(',');
 
   useEffect(() => {
     if (studentIds.length === 0 || !schoolYear) {
@@ -381,7 +411,7 @@ export function usePeriodGrades(studentIds: string[], schoolYear: string): {
     }
     setLoading(true);
     const q = query(collection(db, 'period_grades'), where('school_year', '==', schoolYear));
-    getDocs(q).then((snap) => {
+    const unsub = onSnapshot(q, (snap) => {
       const map: Record<string, PeriodGrade[]> = {};
       snap.forEach((d) => {
         const data = d.data() as Omit<PeriodGrade, 'id'>;
@@ -392,8 +422,10 @@ export function usePeriodGrades(studentIds: string[], schoolYear: string): {
       });
       setByStudent(map);
       setLoading(false);
-    }).catch(() => { setByStudent({}); setLoading(false); });
-  }, [studentIds, schoolYear]);
+    }, () => { setByStudent({}); setLoading(false); });
+    return () => unsub();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studentIdsKey, schoolYear]);
 
   return { byStudent, loading };
 }
@@ -405,6 +437,20 @@ export function usePeriodClosures(schoolYear: string): {
 } {
   const [closures, setClosures] = useState<PeriodClosure[]>([]);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!schoolYear) { setClosures([]); setLoading(false); return; }
+    setLoading(true);
+    const q = query(collection(db, 'period_closures'), where('school_year', '==', schoolYear));
+    const unsub = onSnapshot(q, (snap) => {
+      const list: PeriodClosure[] = [];
+      snap.forEach((d) => { list.push({ id: d.id, ...(d.data() as Omit<PeriodClosure, 'id'>) }); });
+      list.sort((a, b) => a.period - b.period);
+      setClosures(list);
+      setLoading(false);
+    }, () => { setClosures([]); setLoading(false); });
+    return () => unsub();
+  }, [schoolYear]);
 
   const refresh = useCallback(async () => {
     if (!schoolYear) { setClosures([]); setLoading(false); return; }
@@ -421,8 +467,6 @@ export function usePeriodClosures(schoolYear: string): {
     }
     setLoading(false);
   }, [schoolYear]);
-
-  useEffect(() => { void refresh(); }, [refresh]);
 
   return { closures, loading, refresh };
 }
@@ -442,13 +486,15 @@ export function useSchoolSettings(): {
 
   useEffect(() => {
     const keys = ['current_year', 'active_period', 'year_start_date', 'year_status'];
+    const unsubs: (() => void)[] = [];
     let pending = keys.length;
     const map: Record<string, string> = {};
+
     keys.forEach((key) => {
-      getDoc(doc(db, 'school_settings', key)).then((d) => {
+      const unsub = onSnapshot(doc(db, 'school_settings', key), (d) => {
         if (d.exists()) {
           map[key] = (d.data() as { value: string }).value;
-        } else {
+        } else if (!(key in map)) {
           const defaults: Record<string, string> = {
             current_year: new Date().getFullYear().toString(),
             active_period: '1',
@@ -458,19 +504,20 @@ export function useSchoolSettings(): {
           map[key] = defaults[key];
           void setDoc(doc(db, 'school_settings', key), { key, value: defaults[key], updated_at: new Date().toISOString() });
         }
-        if (--pending === 0) {
-          setSettings((prev) => ({
-            current_year: map['current_year'] ?? prev.current_year,
-            active_period: map['active_period'] ?? prev.active_period,
-            year_start_date: map['year_start_date'] ?? prev.year_start_date,
-            year_status: map['year_status'] ?? prev.year_status,
-          }));
-          setLoading(false);
-        }
-      }).catch(() => {
+        setSettings((prev) => ({
+          current_year: map['current_year'] ?? prev.current_year,
+          active_period: map['active_period'] ?? prev.active_period,
+          year_start_date: map['year_start_date'] ?? prev.year_start_date,
+          year_status: map['year_status'] ?? prev.year_status,
+        }));
+        if (--pending === 0) setLoading(false);
+      }, () => {
         if (--pending === 0) setLoading(false);
       });
+      unsubs.push(unsub);
     });
+
+    return () => unsubs.forEach((u) => u());
   }, []);
 
   const updateSetting = useCallback(async (key: string, value: string) => {
