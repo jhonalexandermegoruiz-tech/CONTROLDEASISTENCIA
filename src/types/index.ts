@@ -66,17 +66,17 @@ export interface SchoolSettings {
   year_status: string;
 }
 
-export const DEMERIT_VALUE = 0.2;
+export const DEMERIT_VALUE = 1;
 export const BASE_SCORE = 20;
 export const MAX_PERIODS = 4;
 export const GRADES = [1, 2, 3, 4, 5];
 export const SECTIONS = ['A', 'B', 'C', 'D', 'E'];
 
-export const DEMERIT_REASONS = [
-  'Uniforme completo y limpio',
-  'Cabello corto (varones)',
-  'Cabello bien recogido (mujeres)',
-  'Uñas limpias y recortadas',
+export const DEMERIT_CRITERIA = [
+  'Puntualidad y materiales educativos',
+  'Presentación personal y uniforme',
+  'Respeto y convivencia / disciplina',
+  'Aseo personal y cabello',
 ] as const;
 
 export const MERIT_REASONS = [

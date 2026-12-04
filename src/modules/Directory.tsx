@@ -3,7 +3,7 @@ import { Search, FileDown, FileUp, MessageCircle, Eye, UserMinus, Phone, Pencil,
 import { Card, CardHeader, Button, Badge, Skeleton, EmptyState, Modal, ConfirmDialog } from '@/components/ui';
 import { PageHeader } from '@/components/Sidebar';
 import { useStudents, useAllDiscipline, useAllAttendance, insertStudents, updateStudent } from '@/lib/hooks';
-import { gradeLabel, whatsappUrl, formatDate, formatDateTime, computeAttitudeScore, countAbsences } from '@/lib/utils';
+import { gradeLabel, whatsappUrl, formatDate, formatDateTime, computeAttitudeScore, countAbsences, scoreToLetter } from '@/lib/utils';
 import { downloadStudentTemplate, parseStudentTemplate } from '@/lib/excel';
 import { GRADES, SECTIONS, ATTENDANCE_LABELS, type Student } from '@/types';
 
@@ -291,7 +291,7 @@ function StudentProfileModal({ student, onClose }: { student: Student; onClose: 
 
       {tab === 'info' ? (
         <div className="grid grid-cols-2 gap-4">
-          <InfoBox label="Puntaje de Actitud" value={`${score.toFixed(2)} / 20`} />
+          <InfoBox label="Puntaje de Actitud" value={`${score.toFixed(2)} / 20 (${scoreToLetter(score)})`} />
           <InfoBox label="Total de Faltas (F)" value={absences} />
           <InfoBox label="Deméritos" value={demerits.length} />
           <InfoBox label="Méritos" value={merits.length} />

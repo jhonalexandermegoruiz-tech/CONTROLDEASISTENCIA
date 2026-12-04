@@ -3,7 +3,7 @@ import { AlertTriangle, Users, TrendingDown, CalendarX, Award } from 'lucide-rea
 import { Card, CardHeader, Skeleton, EmptyState, Badge } from '@/components/ui';
 import { PageHeader } from '@/components/Sidebar';
 import { useStudents, useAllDiscipline, useAllAttendance } from '@/lib/hooks';
-import { computeAttitudeScore, countAbsences, gradeLabel } from '@/lib/utils';
+import { computeAttitudeScore, countAbsences, gradeLabel, scoreToLetter, scoreLetterColor } from '@/lib/utils';
 import type { Student } from '@/types';
 
 export function Dashboard() {
@@ -33,7 +33,7 @@ export function Dashboard() {
   const stats = useMemo(() => {
     const totalActive = activeStudents.length;
     const totalInactive = students.filter((s) => s.status === 'inactive').length;
-    const atRisk = studentScores.filter((s) => s.score < 15).length;
+    const atRisk = studentScores.filter((s) => scoreToLetter(s.score) === 'C').length;
     const avgScore = totalActive > 0
       ? Math.round((studentScores.reduce((acc, s) => acc + s.score, 0) / totalActive) * 100) / 100
       : 0;
@@ -62,7 +62,7 @@ export function Dashboard() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <StatCard icon={Users} label="Alumnos Activos" value={stats.totalActive} color="blue" />
         <StatCard icon={Award} label="Puntaje Promedio" value={stats.avgScore} color="green" />
-        <StatCard icon={AlertTriangle} label="En Riesgo (<15 pts)" value={stats.atRisk} color="yellow" />
+        <StatCard icon={AlertTriangle} label="En Riesgo (Nota C)" value={stats.atRisk} color="yellow" />
         <StatCard icon={TrendingDown} label="Dados de Baja" value={stats.totalInactive} color="gray" />
       </div>
 
@@ -139,7 +139,8 @@ function StatCard({ icon: Icon, label, value, color }: { icon: typeof Users; lab
 }
 
 function StudentScoreRow({ rank, student, score }: { rank: number; student: Student; score: number }) {
-  const scoreColor = score < 10 ? 'text-red-600' : score < 15 ? 'text-yellow-600' : 'text-green-600';
+  const letter = scoreToLetter(score);
+  const scoreColor = scoreLetterColor(score);
   return (
     <div className="flex items-center justify-between py-2 border-b border-gray-50 last:border-0">
       <div className="flex items-center gap-3">
@@ -149,7 +150,7 @@ function StudentScoreRow({ rank, student, score }: { rank: number; student: Stud
           <p className="text-xs text-gray-500">{gradeLabel(student.grade)} "{student.section}"</p>
         </div>
       </div>
-      <span className={`text-sm font-bold ${scoreColor}`}>{score.toFixed(2)} pts</span>
+      <span className={`text-sm font-bold ${scoreColor}`}>{score.toFixed(2)} pts ({letter})</span>
     </div>
   );
 }

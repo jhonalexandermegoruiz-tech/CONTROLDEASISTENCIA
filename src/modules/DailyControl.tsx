@@ -1,10 +1,10 @@
 import { memo, useCallback, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, CheckCheck, Calendar as CalendarIcon, Trash2, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CheckCheck, Calendar as CalendarIcon, Trash2, Plus, HelpCircle, X } from 'lucide-react';
 import { Card, CardHeader, Button, Badge, Skeleton, EmptyState, Modal } from '@/components/ui';
 import { PageHeader } from '@/components/Sidebar';
 import { useStudents, useAttendanceByDate, useDisciplineByPeriod, useSchoolSettings, usePeriodClosures } from '@/lib/hooks';
-import { todayStr, formatDate, gradeLabel, computeAttitudeScore, classNames } from '@/lib/utils';
-import { GRADES, SECTIONS, DEMERIT_REASONS, MERIT_REASONS, DEMERIT_VALUE, ATTENDANCE_LABELS, type AttendanceStatus, type AttendanceRecord, type Student, type DisciplineType } from '@/types';
+import { todayStr, formatDate, gradeLabel, computeAttitudeScore, scoreToLetter, scoreLetterColor, classNames } from '@/lib/utils';
+import { GRADES, SECTIONS, DEMERIT_CRITERIA, MERIT_REASONS, DEMERIT_VALUE, ATTENDANCE_LABELS, type AttendanceStatus, type AttendanceRecord, type Student, type DisciplineType } from '@/types';
 
 export function DailyControl() {
   const [date, setDate] = useState(todayStr());
@@ -169,17 +169,20 @@ const StudentAttendanceRow = memo(function StudentAttendanceRow({
   onDeleteDiscipline: (id: string, studentId: string) => Promise<void>;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [demeritReasons, setDemeritReasons] = useState<Set<string>>(new Set());
+  const [busyReason, setBusyReason] = useState<string | null>(null);
   const [otherReason, setOtherReason] = useState('');
   const [manualDeduction, setManualDeduction] = useState('');
   const [meritType, setMeritType] = useState<'Apoyo en el portón' | 'Apoyo en actividades'>('Apoyo en el portón');
   const [meritDetail, setMeritDetail] = useState('');
   const [showJustification, setShowJustification] = useState(false);
   const [justificationText, setJustificationText] = useState('');
+  const [showRubric, setShowRubric] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const currentStatus = attendance?.status;
   const safeDiscipline = Array.isArray(discipline) ? discipline : [];
   const score = cumulativeScore;
+  const letter = scoreToLetter(score);
 
   const handleStatusClick = (st: AttendanceStatus) => {
     if (st === 'J') {
@@ -198,25 +201,32 @@ const StudentAttendanceRow = memo(function StudentAttendanceRow({
     setJustificationText('');
   };
 
-  const toggleDemerit = async (reason: string) => {
-    const next = new Set(demeritReasons);
-    if (next.has(reason)) {
-      next.delete(reason);
-      const existing = safeDiscipline.find((d) => d.reason === reason && d.type === 'demerit_auto');
-      if (existing) {
-        try { await onDeleteDiscipline(existing.id, student.id); } catch { /* swallowed, rollback handled in hook */ }
-      }
-    } else {
-      next.add(reason);
-      try { await onAddDiscipline(student.id, { date, type: 'demerit_auto', reason, points: -DEMERIT_VALUE }); } catch { /* swallowed */ }
+  const addDemerit = async (reason: string) => {
+    if (busyReason) return;
+    setBusyReason(reason);
+    setErrorMsg(null);
+    try {
+      await onAddDiscipline(student.id, { date, type: 'demerit_auto', reason, points: -DEMERIT_VALUE });
+    } catch {
+      setErrorMsg('No se pudo registrar la falta. Intenta nuevamente.');
+    } finally {
+      setBusyReason(null);
     }
-    setDemeritReasons(next);
   };
 
   const addOtherDemerit = async () => {
-    if (!otherReason.trim()) return;
-    try { await onAddDiscipline(student.id, { date, type: 'demerit_auto', reason: otherReason.trim(), points: -DEMERIT_VALUE }); } catch { /* swallowed */ }
-    setOtherReason('');
+    if (!otherReason.trim() || busyReason) return;
+    const reason = otherReason.trim();
+    setBusyReason(reason);
+    setErrorMsg(null);
+    try {
+      await onAddDiscipline(student.id, { date, type: 'demerit_auto', reason, points: -DEMERIT_VALUE });
+      setOtherReason('');
+    } catch {
+      setErrorMsg('No se pudo registrar la falta. Intenta nuevamente.');
+    } finally {
+      setBusyReason(null);
+    }
   };
 
   const addManualDeduction = async () => {
@@ -242,8 +252,8 @@ const StudentAttendanceRow = memo(function StudentAttendanceRow({
           <div>
             <p className="text-sm font-medium text-gray-900">{student.full_name}</p>
             <div className="flex items-center gap-2 mt-0.5">
-              <span className={`text-xs font-semibold ${score < 10 ? 'text-red-600' : score < 15 ? 'text-yellow-600' : 'text-green-600'}`}>
-                Actitud: {score.toFixed(2)}
+              <span className={`text-xs font-semibold ${scoreLetterColor(score)}`}>
+                Actitud: {score.toFixed(2)} ({letter})
               </span>
               {safeDiscipline.length > 0 && <span className="text-xs text-gray-400">· {safeDiscipline.length} registro(s) hoy</span>}
             </div>
@@ -281,25 +291,44 @@ const StudentAttendanceRow = memo(function StudentAttendanceRow({
 
       {expanded && (
         <div className="mt-4 pt-4 border-t border-gray-100 space-y-4">
-          {/* Deméritos automáticos */}
+          {errorMsg && (
+            <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+              {errorMsg}
+            </div>
+          )}
+
+          {/* Deméritos por incumplimiento */}
           <div>
-            <p className="text-xs font-semibold text-gray-700 mb-2">Deméritos Automáticos (cada uno resta {DEMERIT_VALUE} pts)</p>
-            <div className="flex flex-wrap gap-2">
-              {DEMERIT_REASONS.map((reason) => {
-                const existing = safeDiscipline.find((d) => d.reason === reason && d.type === 'demerit_auto');
-                const checked = demeritReasons.has(reason) || !!existing;
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-xs font-semibold text-gray-700">Deméritos por incumplimiento (cada falta resta 1 punto)</p>
+              <button
+                type="button"
+                onClick={() => setShowRubric((v) => !v)}
+                className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700"
+              >
+                <HelpCircle className="w-3.5 h-3.5" /> Rúbrica
+              </button>
+            </div>
+            <div className="flex flex-col gap-2">
+              {DEMERIT_CRITERIA.map((reason) => {
+                const count = safeDiscipline.filter((d) => d.reason === reason && d.type === 'demerit_auto').length;
+                const isBusy = busyReason === reason;
                 return (
-                  <button
-                    key={reason}
-                    type="button"
-                    onClick={() => toggleDemerit(reason)}
-                    className={classNames(
-                      'px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors',
-                      checked ? 'bg-red-50 text-red-700 border-red-200' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50',
-                    )}
-                  >
-                    {checked ? '✓ ' : ''}{reason}
-                  </button>
+                  <div key={reason} className="flex items-center justify-between gap-3 py-1.5 px-3 bg-gray-50 rounded-lg">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-sm text-gray-700 truncate">{reason}</span>
+                      {count > 0 && <Badge color="red">{count} falta(s)</Badge>}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isBusy || score <= 0}
+                      onClick={() => addDemerit(reason)}
+                      className="flex-shrink-0 w-8 h-8 rounded-lg bg-red-600 text-white font-bold flex items-center justify-center hover:bg-red-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                      title="Registrar falta"
+                    >
+                      {isBusy ? <span className="text-xs">...</span> : <Plus className="w-4 h-4" />}
+                    </button>
+                  </div>
                 );
               })}
             </div>
@@ -309,14 +338,47 @@ const StudentAttendanceRow = memo(function StudentAttendanceRow({
                 placeholder="Otro motivo..."
                 value={otherReason}
                 onChange={(e) => setOtherReason(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && addOtherDemerit()}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addOtherDemerit(); } }}
                 className="flex-1 px-3 py-1.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
-              <Button type="button" size="sm" variant="secondary" onClick={addOtherDemerit}>
+              <Button type="button" size="sm" variant="secondary" onClick={addOtherDemerit} disabled={busyReason !== null}>
                 <Plus className="w-3 h-3" /> Otro
               </Button>
             </div>
           </div>
+
+          {/* Rúbrica desplegable */}
+          {showRubric && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-blue-800">Rúbrica de evaluación (consulta)</p>
+                <button type="button" onClick={() => setShowRubric(false)} className="text-blue-600 hover:text-blue-800">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {RUBRIC.map((item) => (
+                  <div key={item.title} className="bg-white rounded-lg p-3 border border-gray-100">
+                    <p className="text-xs font-bold text-gray-800 mb-1.5">{item.title}</p>
+                    <ul className="space-y-1">
+                      {item.levels.map((lvl) => (
+                        <li key={lvl.label} className="text-xs text-gray-600">
+                          <span className="font-semibold">{lvl.label}:</span> {lvl.desc}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-blue-700">Los niveles son descriptivos. Cada falta registrada con «+» descuenta siempre 1 punto, sin importar el criterio.</p>
+              <div className="flex flex-wrap gap-2 text-xs">
+                <Badge color="green">AD: 18 a 20</Badge>
+                <Badge color="blue">A: 14 a 17</Badge>
+                <Badge color="yellow">B: 10 a 13</Badge>
+                <Badge color="red">C: 0 a 9</Badge>
+              </div>
+            </div>
+          )}
 
           {/* Descuento manual */}
           <div>
@@ -409,3 +471,42 @@ const StudentAttendanceRow = memo(function StudentAttendanceRow({
     </div>
   );
 });
+
+const RUBRIC: { title: string; levels: { label: string; desc: string }[] }[] = [
+  {
+    title: 'Puntualidad y materiales educativos',
+    levels: [
+      { label: 'AD', desc: 'Llega puntual y trae todos sus materiales educativos.' },
+      { label: 'A', desc: 'Llega puntual, pero olvida algún material.' },
+      { label: 'B', desc: 'Llega tarde ocasionalmente y/o trae materiales no educativos, como celular o juguetes.' },
+      { label: 'C', desc: 'Llega tarde constantemente y no trae materiales; porta celular u objetos distractores.' },
+    ],
+  },
+  {
+    title: 'Presentación personal y uniforme',
+    levels: [
+      { label: 'AD', desc: 'Viene correctamente uniformado, limpio y bien presentado todos los días.' },
+      { label: 'A', desc: 'Uniforme completo con detalles mínimos por corregir.' },
+      { label: 'B', desc: 'Uniforme incompleto o sucio de forma ocasional.' },
+      { label: 'C', desc: 'Asiste sin uniforme o con uniforme totalmente inadecuado.' },
+    ],
+  },
+  {
+    title: 'Respeto y convivencia / disciplina',
+    levels: [
+      { label: 'AD', desc: 'Respeta a docentes y compañeros y no fomenta desorden.' },
+      { label: 'A', desc: 'Respeta generalmente, con llamadas de atención leves.' },
+      { label: 'B', desc: 'No respeta a docentes o compañeros en ocasiones; conversa y distrae.' },
+      { label: 'C', desc: 'Falta el respeto, fomenta desorden dentro y fuera del aula y usa lenguaje inadecuado.' },
+    ],
+  },
+  {
+    title: 'Aseo personal y cabello',
+    levels: [
+      { label: 'AD', desc: 'Varones con corte escolar adecuado. Damas bien peinadas con lazo.' },
+      { label: 'A', desc: 'Corte o peinado con detalles por mejorar.' },
+      { label: 'B', desc: 'Corte no escolar, tintes o ausencia de lazo ocasionalmente.' },
+      { label: 'C', desc: 'Cortes inadecuados, como rapados con diseño, largos o teñidos; niñas sin lazo y mal peinadas de forma constante.' },
+    ],
+  },
+];

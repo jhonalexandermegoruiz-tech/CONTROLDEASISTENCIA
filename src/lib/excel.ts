@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx';
 import ExcelJS from 'exceljs';
 import type { Student, AttendanceRecord, DisciplineRecord, PeriodGrade } from '@/types';
-import { gradeLabel, computeAttitudeScore, countAbsences, computeFinalAverage } from './utils';
+import { gradeLabel, computeAttitudeScore, countAbsences, computeFinalAverage, scoreToLetter } from './utils';
 import { downloadBlob } from './utils';
 
 export function downloadStudentTemplate(): void {
@@ -99,9 +99,11 @@ function richTextAttendance(statuses: string[]): { richText: ExcelJS.RichText[] 
 }
 
 function attitudeColor(score: number): string | null {
-  if (score < 10) return COLOR_LOW;
-  if (score <= 14) return COLOR_MID;
-  return COLOR_HIGH;
+  const letter = scoreToLetter(score);
+  if (letter === 'AD') return COLOR_HIGH;
+  if (letter === 'A') return 'FF2563EB'; // blue
+  if (letter === 'B') return COLOR_MID;
+  return COLOR_LOW;
 }
 
 // Group students by grade+section, returns sorted groups
@@ -152,7 +154,7 @@ export async function exportFullReport(
       'Apellidos y Nombres',
       'Asistencia (P/T/F/J)', 'Total F', 'Total T', 'Total J',
       'Nota Periodo 1', 'Nota Periodo 2', 'Nota Periodo 3', 'Nota Periodo 4',
-      'Promedio Final', 'Puntaje Actitud Actual',
+      'Promedio Final', 'Nota letra', 'Nota numérica',
     ];
     applyHeaderRow(ws, headers);
 
@@ -169,13 +171,14 @@ export async function exportFullReport(
       });
       const avg = computeFinalAverage(pg);
       const currentScore = computeAttitudeScore(disciplineByStudent[s.id]);
+      const letter = scoreToLetter(currentScore);
 
       const row = ws.addRow([
         s.full_name,
         statuses.length > 0 ? statuses.join('/') : '-',
         totalF, totalT, totalJ,
         pGrades[0], pGrades[1], pGrades[2], pGrades[3],
-        avg ?? '', currentScore,
+        avg ?? '', letter, currentScore,
       ]);
 
       row.eachCell((cell, colNumber) => {
@@ -192,12 +195,15 @@ export async function exportFullReport(
         row.getCell(3).font = { ...BODY_FONT, color: { argb: COLOR_F }, bold: true };
       }
 
-      // Attitude score conditional color (col 11)
-      if (typeof currentScore === 'number') {
-        const color = attitudeColor(currentScore);
-        if (color) {
-          row.getCell(11).font = { ...BODY_FONT, color: { argb: color }, bold: true };
-        }
+      // Nota numérica as number with 2 decimal format (col 12)
+      const numericCell = row.getCell(12);
+      numericCell.numFmt = '0.00';
+
+      // Letter + numeric conditional color (cols 11 & 12)
+      const color = attitudeColor(currentScore);
+      if (color) {
+        row.getCell(11).font = { ...BODY_FONT, color: { argb: color }, bold: true };
+        row.getCell(12).font = { ...BODY_FONT, color: { argb: color }, bold: true };
       }
     }
 
@@ -236,12 +242,13 @@ export async function exportDisciplineReport(
       views: [{ state: 'frozen', xSplit: 1, ySplit: 1 }],
     });
 
-    const headers = ['Apellidos y Nombres', 'Total de Inasistencias (F)', 'Puntaje Actitud Actual', 'Detalle de Deméritos'];
+    const headers = ['Apellidos y Nombres', 'Total de Inasistencias (F)', 'Nota letra', 'Nota numérica', 'Detalle de Deméritos'];
     applyHeaderRow(ws, headers);
 
     for (const s of group.list) {
       const totalF = countAbsences(attendanceByStudent[s.id]);
       const currentScore = computeAttitudeScore(disciplineByStudent[s.id]);
+      const letter = scoreToLetter(currentScore);
       const demerits = (disciplineByStudent[s.id] ?? []).filter((d) => d.points < 0);
       const detail = demerits.map((d) => {
         const date = d.date;
@@ -249,29 +256,31 @@ export async function exportDisciplineReport(
         return `[${date}] ${reason} (${d.points})`;
       }).join(' | ');
 
-      const row = ws.addRow([s.full_name, totalF, currentScore, detail || 'Sin deméritos']);
+      const row = ws.addRow([s.full_name, totalF, letter, currentScore, detail || 'Sin deméritos']);
       row.eachCell((cell, colNumber) => {
-        applyBodyCell(cell, colNumber === 1 || colNumber === 4 ? 'left' : 'center');
+        applyBodyCell(cell, colNumber === 1 || colNumber === 5 ? 'left' : 'center');
       });
+
+      // Nota numérica as number with 2 decimal format (col 4)
+      row.getCell(4).numFmt = '0.00';
 
       // Total F in red if > 0
       if (totalF > 0) {
         row.getCell(2).font = { ...BODY_FONT, color: { argb: COLOR_F }, bold: true };
       }
 
-      // Attitude score conditional color (col 3)
-      if (typeof currentScore === 'number') {
-        const color = attitudeColor(currentScore);
-        if (color) {
-          row.getCell(3).font = { ...BODY_FONT, color: { argb: color }, bold: true };
-        }
+      // Letter + numeric conditional color (cols 3 & 4)
+      const color = attitudeColor(currentScore);
+      if (color) {
+        row.getCell(3).font = { ...BODY_FONT, color: { argb: color }, bold: true };
+        row.getCell(4).font = { ...BODY_FONT, color: { argb: color }, bold: true };
       }
     }
 
     // Column widths
     ws.columns.forEach((col, i) => {
       if (i === 0) col.width = 38;
-      else if (i === 3) col.width = 80;
+      else if (i === 4) col.width = 80;
       else col.width = 16;
     });
   }

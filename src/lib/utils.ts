@@ -25,6 +25,23 @@ export function roundTo2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+export type LetterGrade = 'AD' | 'A' | 'B' | 'C';
+
+export function scoreToLetter(score: number): LetterGrade {
+  if (score >= 18) return 'AD';
+  if (score >= 14) return 'A';
+  if (score >= 10) return 'B';
+  return 'C';
+}
+
+export function scoreLetterColor(score: number): string {
+  const letter = scoreToLetter(score);
+  if (letter === 'AD') return 'text-green-600';
+  if (letter === 'A') return 'text-blue-600';
+  if (letter === 'B') return 'text-yellow-600';
+  return 'text-red-600';
+}
+
 export function computeAttitudeScore(
   disciplineRecords: DisciplineRecord[] | null | undefined,
 ): number {
