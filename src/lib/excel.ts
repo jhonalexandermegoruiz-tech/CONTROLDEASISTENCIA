@@ -343,6 +343,61 @@ export async function exportYearGrades(
   downloadBlob(new Blob([buf], { type: 'application/octet-stream' }), `calificaciones_anuales_${schoolYear}.xlsx`);
 }
 
+// ============ At-Risk (Nota C) Export: one sheet per grade with C students, only grades that have them ============
+export async function exportAtRiskReport(
+  studentScores: { student: Student; score: number }[],
+  schoolYear: string,
+): Promise<void> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Sistema de Control Escolar';
+  wb.created = new Date();
+
+  const atRisk = studentScores.filter((s) => scoreToLetter(s.score) === 'C');
+
+  const byGrade = new Map<number, { section: string; name: string; score: number }[]>();
+  for (const { student, score } of atRisk) {
+    if (!byGrade.has(student.grade)) byGrade.set(student.grade, []);
+    byGrade.get(student.grade)!.push({ section: student.section, name: student.full_name, score });
+  }
+
+  const grades = [...byGrade.keys()].sort((a, b) => a - b);
+  if (grades.length === 0) {
+    const ws = wb.addWorksheet('Sin datos', { views: [{ state: 'frozen', xSplit: 1, ySplit: 1 }] });
+    ws.addRow(['No hay alumnos con nota C']);
+  }
+
+  for (const grade of grades) {
+    const rows = byGrade.get(grade)!;
+    const sections = [...new Set(rows.map((r) => r.section))].sort().join(', ');
+    const sheetName = `${gradeLabel(grade)} grado`.slice(0, 31);
+    const ws = wb.addWorksheet(sheetName, {
+      views: [{ state: 'frozen', xSplit: 1, ySplit: 1 }],
+    });
+
+    applyHeaderRow(ws, ['Apellidos y Nombres', 'Sección', 'Grado', 'Puntaje', 'Nota letra']);
+
+    rows
+      .sort((a, b) => a.section.localeCompare(b.section) || a.name.localeCompare(b.name))
+      .forEach(({ name, section, score }) => {
+        const row = ws.addRow([name, section, gradeLabel(grade), score, scoreToLetter(score)]);
+        row.eachCell((cell, colNumber) => {
+          applyBodyCell(cell, colNumber === 1 ? 'left' : 'center');
+        });
+        row.getCell(4).numFmt = '0.00';
+        row.getCell(4).font = { ...BODY_FONT, color: { argb: COLOR_LOW }, bold: true };
+        row.getCell(5).font = { ...BODY_FONT, color: { argb: COLOR_LOW }, bold: true };
+      });
+
+    ws.columns.forEach((col, i) => {
+      if (i === 0) col.width = 38;
+      else col.width = 16;
+    });
+  }
+
+  const buf = await wb.xlsx.writeBuffer();
+  downloadBlob(new Blob([buf], { type: 'application/octet-stream' }), `alumnos_nota_c_${schoolYear}.xlsx`);
+}
+
 // ============ Discipline Report Export (multi-sheet by classroom) ============
 export async function exportDisciplineReport(
   students: Student[],

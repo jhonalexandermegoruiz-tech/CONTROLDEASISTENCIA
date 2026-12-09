@@ -1,9 +1,11 @@
 import { useMemo } from 'react';
-import { AlertTriangle, Users, TrendingDown, CalendarX, Award } from 'lucide-react';
-import { Card, CardHeader, Skeleton, EmptyState, Badge } from '@/components/ui';
+import { useState } from 'react';
+import { AlertTriangle, Users, TrendingDown, CalendarX, Award, FileSpreadsheet, Loader2 } from 'lucide-react';
+import { Card, CardHeader, Button, Skeleton, EmptyState, Badge } from '@/components/ui';
 import { PageHeader } from '@/components/Sidebar';
 import { useStudents, useAllDiscipline, useAllAttendance } from '@/lib/hooks';
 import { computeAttitudeScore, countAbsences, gradeLabel, scoreToLetter, scoreLetterColor } from '@/lib/utils';
+import { exportAtRiskReport } from '@/lib/excel';
 import type { Student } from '@/types';
 
 export function Dashboard() {
@@ -29,6 +31,22 @@ export function Dashboard() {
   const with3PlusAbsences = useMemo(() => {
     return studentScores.filter((s) => s.absences > 3).sort((a, b) => b.absences - a.absences);
   }, [studentScores]);
+
+  const atRiskStudents = useMemo(() => {
+    return studentScores
+      .filter((s) => scoreToLetter(s.score) === 'C')
+      .sort((a, b) => a.student.grade - b.student.grade || a.student.section.localeCompare(b.student.section) || a.student.full_name.localeCompare(b.student.full_name));
+  }, [studentScores]);
+
+  const [exportingC, setExportingC] = useState(false);
+  const handleAtRiskExport = async () => {
+    setExportingC(true);
+    try {
+      await exportAtRiskReport(studentScores, new Date().getFullYear().toString());
+    } finally {
+      setExportingC(false);
+    }
+  };
 
   const stats = useMemo(() => {
     const totalActive = activeStudents.length;
@@ -112,6 +130,43 @@ export function Dashboard() {
           </div>
         </Card>
       </div>
+
+      <Card className="mt-4">
+        <CardHeader
+          title="Alumnos con Nota C (En Riesgo)"
+          subtitle={`${atRiskStudents.length} alumno(s) en rojo, ordenados por grado y sección`}
+          action={
+            atRiskStudents.length > 0 ? (
+              <Button variant="danger" size="sm" onClick={handleAtRiskExport} disabled={exportingC}>
+                {exportingC ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+                {exportingC ? 'Generando...' : 'Importar Excel'}
+              </Button>
+            ) : undefined
+          }
+        />
+        <div className="p-5">
+          {atRiskStudents.length === 0 ? (
+            <EmptyState message="Ningún alumno tiene nota C. ¡Buen trabajo!" />
+          ) : (
+            <div className="space-y-1.5">
+              {atRiskStudents.map(({ student, score }) => (
+                <div key={student.id} className="flex items-center justify-between py-2 px-3 bg-gray-50 rounded-lg">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-full bg-red-50 flex items-center justify-center">
+                      <AlertTriangle className="w-4 h-4 text-red-500" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-gray-900">{student.full_name}</p>
+                      <p className="text-xs text-gray-500">{gradeLabel(student.grade)} "{student.section}"</p>
+                    </div>
+                  </div>
+                  <span className="text-sm font-bold text-red-600">{score.toFixed(2)} pts (C)</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Card>
     </div>
   );
 }
