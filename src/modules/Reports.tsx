@@ -3,7 +3,7 @@ import { FileBarChart, FileSpreadsheet, Loader2 } from 'lucide-react';
 import { Card, CardHeader, Button, Badge, EmptyState, Skeleton } from '@/components/ui';
 import { PageHeader } from '@/components/Sidebar';
 import { useStudents, useAllDiscipline, useAllAttendance, usePeriodGrades, useSchoolSettings } from '@/lib/hooks';
-import { exportFullReport, exportDisciplineReport } from '@/lib/excel';
+import { exportFullReport, exportDisciplineReport, exportBimesterGrades, exportYearGrades } from '@/lib/excel';
 import { GRADES, SECTIONS } from '@/types';
 import { gradeLabel } from '@/lib/utils';
 
@@ -16,7 +16,8 @@ export function Reports() {
   const { byStudent: attendanceByStudent } = useAllAttendance(studentIds);
   const { byStudent: periodGradesByStudent } = usePeriodGrades(studentIds, schoolYear);
 
-  const [exporting, setExporting] = useState<'full' | 'discipline' | null>(null);
+  const [exporting, setExporting] = useState<'full' | 'discipline' | 'bimester' | 'year' | null>(null);
+  const [bimester, setBimester] = useState<number>(1);
   const [gradeFilter, setGradeFilter] = useState<number | 'all'>('all');
   const [sectionFilter, setSectionFilter] = useState<string>('all');
 
@@ -32,6 +33,24 @@ export function Reports() {
     setExporting('full');
     try {
       await exportFullReport(filteredStudents, attendanceByStudent, disciplineByStudent, periodGradesByStudent, schoolYear);
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const handleBimesterReport = async () => {
+    setExporting('bimester');
+    try {
+      await exportBimesterGrades(filteredStudents, periodGradesByStudent, bimester, schoolYear);
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const handleYearReport = async () => {
+    setExporting('year');
+    try {
+      await exportYearGrades(filteredStudents, periodGradesByStudent, schoolYear);
     } finally {
       setExporting(null);
     }
@@ -83,6 +102,51 @@ export function Reports() {
       </Card>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Card className="p-6">
+          <div className="flex items-start gap-4">
+            <div className="w-12 h-12 rounded-lg bg-green-50 flex items-center justify-center flex-shrink-0">
+              <FileSpreadsheet className="w-6 h-6 text-green-600" />
+            </div>
+            <div className="flex-1">
+              <h3 className="text-base font-semibold text-gray-900 mb-1">Importar Bimestre</h3>
+              <p className="text-sm text-gray-500 mb-4">
+                Descarga las calificaciones de un solo bimestre, separado por aula. No incluye acumulados de otros bimestres.
+              </p>
+              <div className="flex flex-wrap gap-2 items-center">
+                <select
+                  value={bimester}
+                  onChange={(e) => setBimester(Number(e.target.value))}
+                  className="px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  {[1, 2, 3, 4].map((p) => <option key={p} value={p}>{p}° Bimestre</option>)}
+                </select>
+                <Button variant="success" onClick={handleBimesterReport} disabled={exporting !== null || filteredStudents.length === 0}>
+                  {exporting === 'bimester' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+                  {exporting === 'bimester' ? 'Generando...' : 'Descargar Bimestre'}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </Card>
+
+        <Card className="p-6">
+          <div className="flex items-start gap-4">
+            <div className="w-12 h-12 rounded-lg bg-amber-50 flex items-center justify-center flex-shrink-0">
+              <FileSpreadsheet className="w-6 h-6 text-amber-600" />
+            </div>
+            <div className="flex-1">
+              <h3 className="text-base font-semibold text-gray-900 mb-1">Importar Año</h3>
+              <p className="text-sm text-gray-500 mb-4">
+                Descarga los 4 bimestres en columnas separadas con su suma total, promedio anual y nota final por alumno.
+              </p>
+              <Button onClick={handleYearReport} disabled={exporting !== null || filteredStudents.length === 0}>
+                {exporting === 'year' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+                {exporting === 'year' ? 'Generando...' : 'Descargar Año Completo'}
+              </Button>
+            </div>
+          </div>
+        </Card>
+
         <Card className="p-6">
           <div className="flex items-start gap-4">
             <div className="w-12 h-12 rounded-lg bg-blue-50 flex items-center justify-center flex-shrink-0">

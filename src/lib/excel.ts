@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx';
 import ExcelJS from 'exceljs';
 import type { Student, AttendanceRecord, DisciplineRecord, PeriodGrade } from '@/types';
-import { gradeLabel, computeAttitudeScore, countAbsences, computeFinalAverage, scoreToLetter } from './utils';
+import { gradeLabel, computeAttitudeScore, countAbsences, computeFinalAverage, scoreToLetter, roundTo2 } from './utils';
 import { downloadBlob } from './utils';
 
 export function downloadStudentTemplate(): void {
@@ -217,6 +217,130 @@ export async function exportFullReport(
 
   const buf = await wb.xlsx.writeBuffer();
   downloadBlob(new Blob([buf], { type: 'application/octet-stream' }), `reporte_completo_${schoolYear}.xlsx`);
+}
+
+// ============ Bimester Grades Export (one sheet per classroom, single selected bimester) ============
+export async function exportBimesterGrades(
+  students: Student[],
+  periodGradesByStudent: Record<string, PeriodGrade[]>,
+  period: number,
+  schoolYear: string,
+): Promise<void> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Sistema de Control Escolar';
+  wb.created = new Date();
+
+  const groups = groupByClassroom(students);
+  if (groups.length === 0) {
+    const ws = wb.addWorksheet('Sin datos', { views: [{ state: 'frozen', xSplit: 1, ySplit: 1 }] });
+    ws.addRow(['No hay alumnos para exportar']);
+  }
+
+  for (const group of groups) {
+    const sheetName = group.label.length > 31 ? group.label.slice(0, 31) : group.label;
+    const ws = wb.addWorksheet(sheetName, {
+      views: [{ state: 'frozen', xSplit: 1, ySplit: 1 }],
+    });
+
+    applyHeaderRow(ws, ['Apellidos y Nombres', `Nota ${period}° Bimestre`, 'Nota letra', 'Nota numérica']);
+
+    for (const s of group.list) {
+      const pg = periodGradesByStudent[s.id] ?? [];
+      const found = pg.find((g) => g.period === period);
+      const gradeVal = found ? Number(found.grade) : '';
+      // With a single bimester grade, letter + numeric come from that grade itself
+      const letter = found ? scoreToLetter(Number(found.grade)) : '';
+
+      const row = ws.addRow([s.full_name, gradeVal, letter, gradeVal]);
+      row.eachCell((cell, colNumber) => {
+        applyBodyCell(cell, colNumber === 1 ? 'left' : 'center');
+      });
+
+      const color = found ? attitudeColor(Number(found.grade)) : null;
+      if (color) {
+        row.getCell(3).font = { ...BODY_FONT, color: { argb: color }, bold: true };
+        row.getCell(4).font = { ...BODY_FONT, color: { argb: color }, bold: true };
+      }
+    }
+
+    ws.columns.forEach((col, i) => {
+      if (i === 0) col.width = 38;
+      else col.width = 18;
+    });
+  }
+
+  const buf = await wb.xlsx.writeBuffer();
+  downloadBlob(new Blob([buf], { type: 'application/octet-stream' }), `calificaciones_${period}°_bimestre_${schoolYear}.xlsx`);
+}
+
+// ============ Year Grades Export (all bimesters summed + final average) ============
+export async function exportYearGrades(
+  students: Student[],
+  periodGradesByStudent: Record<string, PeriodGrade[]>,
+  schoolYear: string,
+): Promise<void> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Sistema de Control Escolar';
+  wb.created = new Date();
+
+  const groups = groupByClassroom(students);
+  if (groups.length === 0) {
+    const ws = wb.addWorksheet('Sin datos', { views: [{ state: 'frozen', xSplit: 1, ySplit: 1 }] });
+    ws.addRow(['No hay alumnos para exportar']);
+  }
+
+  for (const group of groups) {
+    const sheetName = group.label.length > 31 ? group.label.slice(0, 31) : group.label;
+    const ws = wb.addWorksheet(sheetName, {
+      views: [{ state: 'frozen', xSplit: 1, ySplit: 1 }],
+    });
+
+    const headers = [
+      'Apellidos y Nombres',
+      '1° Bimestre', '2° Bimestre', '3° Bimestre', '4° Bimestre',
+      'Suma Total', 'Promedio Anual', 'Nota letra',
+    ];
+    applyHeaderRow(ws, headers);
+
+    for (const s of group.list) {
+      const pg = periodGradesByStudent[s.id] ?? [];
+      const grades: (number | string)[] = [1, 2, 3, 4].map((p) => {
+        const found = pg.find((g) => g.period === p);
+        return found ? Number(found.grade) : '';
+      });
+      const gradedNums = grades.filter((g): g is number => typeof g === 'number');
+      const sum = gradedNums.reduce((acc, g) => acc + g, 0);
+      const sumVal = gradedNums.length > 0 ? roundTo2(sum) : '';
+      const avg = computeFinalAverage(pg);
+      const letter = avg !== null ? scoreToLetter(avg) : '';
+
+      const row = ws.addRow([s.full_name, ...grades, sumVal, avg ?? '', letter]);
+      row.eachCell((cell, colNumber) => {
+        applyBodyCell(cell, colNumber === 1 ? 'left' : 'center');
+      });
+
+      if (sumVal !== '') {
+        row.getCell(6).numFmt = '0.00';
+        row.getCell(7).numFmt = '0.00';
+        row.getCell(6).font = { ...BODY_FONT, bold: true };
+      }
+
+      if (avg !== null) {
+        const color = attitudeColor(avg);
+        if (color) {
+          row.getCell(8).font = { ...BODY_FONT, color: { argb: color }, bold: true };
+        }
+      }
+    }
+
+    ws.columns.forEach((col, i) => {
+      if (i === 0) col.width = 38;
+      else col.width = 14;
+    });
+  }
+
+  const buf = await wb.xlsx.writeBuffer();
+  downloadBlob(new Blob([buf], { type: 'application/octet-stream' }), `calificaciones_anuales_${schoolYear}.xlsx`);
 }
 
 // ============ Discipline Report Export (multi-sheet by classroom) ============
